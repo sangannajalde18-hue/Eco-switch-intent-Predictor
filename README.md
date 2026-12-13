@@ -1,116 +1,120 @@
-# 🌿 Eco-Switch Intent Predictor
+# Eco-Switch Intent Predictor
 
-An end-to-end machine learning web application that predicts whether a menstrual product
-user is likely to switch to an eco-friendly alternative — built on real-world survey data
-from **333 respondents**, with a FastAPI backend, modern Streamlit frontend, and SHAP explanations.
+Predicting whether a person who menstruates is ready to switch to an eco-friendly menstrual product, using primary survey data.
 
----
-
-## 🖼️ Application Pages
-
-| Page | Description |
-|------|-------------|
-| **🌿 Predict** | Fill in a 22-field survey form and get a live prediction with probability gauge and SHAP feature chart |
-| **📊 Model Insights** | ROC-AUC curve, Confusion Matrix, and Feature Importance for the trained Decision Tree model |
-| **ℹ️ About** | Dataset context, model comparison table, tech stack, and feature group breakdown |
+The project started as a statistical analysis of survey responses and was extended with machine learning. A cleaned, reproducible scikit-learn pipeline predicts a respondent's switching intent, and the trained pipeline is saved for use behind an API.
 
 ---
 
-## 📊 Dataset & Model
+## Problem Statement
 
-- **333** real-world survey respondents
-- **24** survey questions: demographics, product usage, disposal habits, environmental attitudes
-- **Target:** `Yes` → 1 (intends to switch), `Maybe` / `No` → 0
-- **Class distribution:** ~68% positive (intend to switch)
-- **Models trained:** Logistic Regression, Random Forest, Decision Tree
-- **Deployed model:** Decision Tree (max_depth=4, class_weight='balanced')
-- **Honest AUC note:** 0.58–0.75 is realistic for a 333-row survey dataset
+Disposable menstrual products create a large amount of waste, and eco-friendly alternatives (reusable pads, cups, organic pads, and similar) are still not widely adopted. This project asks:
 
----
+> Based on a respondent's demographics, product usage habits, awareness, and attitudes, can we predict whether they intend to switch to an eco-friendly menstrual product?
 
-## 🗂️ Project Structure
+## Dataset
+
+| Item | Detail |
+|---|---|
+| Source | Primary survey (`menstrual.csv`) |
+| Respondents | 333 |
+| Raw columns | 23 |
+| Encoding | `cp1252` (a Windows-1252 character appears in a free-text answer) |
+| Features used | 19 (4 numeric, 15 categorical) |
+
+**Target:** `Switching to eco friendly menstrual product`
+
+| Original answer | Count | Mapped to |
+|---|---|---|
+| Yes | 226 | 1 |
+| Maybe | 85 | 0 |
+| No | 22 | 0 |
+
+`Maybe` and `No` are merged into one class (107 rows) because `No` alone has only 22 rows, which is too few to model reliably. Both groups are also respondents who are not committed switchers. The positive class rate is **67.9%**.
+
+## Workflow
+
+1. **Load** the CSV with the correct encoding.
+2. **Clean**
+   - Strip whitespace and convert empty strings to missing values.
+   - Convert `Income` (text with commas) to numeric.
+   - Convert `No.of products used for a cycle` to numeric (`More than 20` becomes `25`).
+   - Extract `years_using_product` as a numeric feature from `No.of years using menstrual product`.
+3. **Define the target** as a binary `switch_intent` column.
+4. **Explore the data** (age distribution, class balance, switch intent by area, occupation, awareness of menstrual waste impact, and attitude toward manufacturers going eco-friendly).
+5. **Select features** by removing the target and the free-text columns (`Reasons`, `Reason for particular product`) plus `Shift to other product`.
+6. **Preprocess** inside a `ColumnTransformer`:
+   - Numeric: median imputation, then `StandardScaler`.
+   - Categorical: most-frequent imputation, then `OneHotEncoder(handle_unknown='ignore')`.
+7. **Split** with a stratified 80/20 train/test split (`random_state=42`), giving 266 training rows and 67 test rows.
+8. **Compare models**, then cross-validate the best one.
+9. **Save** the full preprocessing + model pipeline with `joblib`.
+
+## Models and Results
+
+All models use `class_weight='balanced'`. Scores below are on the 67-row holdout set. Class 0 = Maybe/No, class 1 = Yes.
+
+| Model | Accuracy | Macro F1 | Recall (class 0) | Recall (class 1) |
+|---|---|---|---|---|
+| Logistic Regression | 0.63 | 0.60 | 0.59 | 0.64 |
+| Random Forest (200 trees) | 0.67 | 0.48 | 0.09 | 0.96 |
+| **Decision Tree (max_depth=4)** | 0.64 | **0.63** | **0.68** | 0.62 |
+
+**Why the Decision Tree was chosen:** Random Forest has the highest accuracy, but it almost never identifies the Maybe/No class (recall 0.09), so it mostly predicts "Yes". The Decision Tree gives the best macro F1 and the most balanced performance across both classes.
+
+**Cross-validation (5-fold stratified, Decision Tree):** average macro F1 of **0.57 (± 0.05)**, with fold scores ranging from 0.49 to 0.63.
+
+### How to read these results
+
+- With only 333 responses, results move noticeably between splits. Treat the numbers as a baseline.
+- Performance is modest. The model is useful for exploring which factors relate to switching intent, not for making decisions about individuals.
+- More survey responses, especially from the `No` group, would be the most effective way to improve it.
+
+## Repository Structure
 
 ```
 .
-├── backend/
-│   ├── __init__.py
-│   ├── main.py        # FastAPI app — routes, CORS, lifespan loader
-│   ├── schemas.py     # Pydantic v2 request/response models (22 fields)
-│   └── services.py    # Prediction logic, DataFrame builder, SHAP explainer
-├── frontend/
-│   ├── __init__.py
-│   ├── app.py         # Streamlit multi-page UI
-│   ├── utils.py       # API call helpers (get_health, post_predict)
-│   └── .streamlit/
-│       └── secrets.toml
-├── eco_switch_intent_pipeline.joblib  ← pre-trained sklearn pipeline
-├── menstrual.csv                      ← survey dataset (used for Model Insights page)
-├── requirements.txt
-├── render.yaml                        ← Render Blueprint for deployment
-├── .python-version                    ← pins Python 3.12 on Render
-├── .gitignore
+├── Eco_Switch_intent_Predictor.ipynb   # Full analysis and model training
+├── menstrual.csv                       # Survey data
+├── eco_menstrual_model_pipeline.pkl    # Saved preprocessing + Decision Tree pipeline
 └── README.md
 ```
 
----
+## Getting Started
 
-## ⚡ Local Setup
-
-### 1. Create a Python 3.12 virtual environment
 ```bash
-py -3.12 -m venv venv
-venv\Scripts\activate          # Windows
-# source venv/bin/activate     # macOS / Linux
+pip install pandas numpy scikit-learn matplotlib seaborn joblib
+jupyter notebook Eco_Switch_intent_Predictor.ipynb
 ```
 
-### 2. Install dependencies
-```bash
-pip install --upgrade pip
-pip install -r requirements.txt
+Run all cells to reproduce the cleaning, model comparison, and the saved pipeline.
+
+### Using the saved pipeline
+
+The pipeline contains all preprocessing, so it accepts raw survey fields using the original column names (after the cleaning steps above, including the derived `years_using_product` column).
+
+```python
+import joblib
+import pandas as pd
+
+model = joblib.load("eco_menstrual_model_pipeline.pkl")
+
+# new_responses: a DataFrame with the same 19 feature columns used in training
+predictions = model.predict(new_responses)          # 1 = Yes, 0 = Maybe/No
+probabilities = model.predict_proba(new_responses)[:, 1]
 ```
 
-### 3. Start the FastAPI backend (Terminal 1)
-```bash
-uvicorn backend.main:app --reload --port 8000
-```
-- Health check: http://localhost:8000/health → `{"status":"ok","model_loaded":true}`
-- Swagger docs: http://localhost:8000/docs
+## Tech Stack
 
-### 4. Start the Streamlit frontend (Terminal 2)
-```bash
-streamlit run frontend/app.py
-```
-- App: http://localhost:8501
+Python, pandas, NumPy, scikit-learn, matplotlib, seaborn, joblib
 
-> Both terminals must stay open simultaneously.
+## Limitations and Next Steps
 
----
+- Small sample (333 rows) and a modest holdout (67 rows), so estimates are noisy.
+- The target merges `Maybe` and `No`; a larger sample could support a proper three-class model.
+- Free-text answers (`Reasons`, `Reason for particular product`) are not used. NLP on these could add signal.
+- Next steps: hyperparameter tuning with cross-validation, probability calibration, and explainability with feature importances or SHAP.
 
-## 🚀 Deploy to Render
+## Author
 
-### Backend service
-| Field | Value |
-|---|---|
-| Build Command | `pip install -r requirements.txt` |
-| Start Command | `uvicorn backend.main:app --host 0.0.0.0 --port $PORT` |
-| Env: `MODEL_PATH` | `eco_switch_intent_pipeline.joblib` |
-| Env: `ALLOWED_ORIGINS` | `https://your-frontend.onrender.com` |
-
-### Frontend service
-| Field | Value |
-|---|---|
-| Build Command | `pip install -r requirements.txt` |
-| Start Command | `streamlit run frontend/app.py --server.port $PORT --server.address 0.0.0.0` |
-| Env: `BACKEND_URL` | `https://your-backend.onrender.com` |
-
-> Free tier services sleep after 15 min of inactivity — first request takes ~30s to wake up.
-
----
-
-## 🛠️ Tech Stack
-
-- **Backend:** FastAPI · Uvicorn · Pydantic v2 · joblib
-- **Frontend:** Streamlit · Matplotlib · custom CSS eco theme
-- **ML:** scikit-learn Pipeline + ColumnTransformer · XGBoost
-- **Explainability:** SHAP (TreeExplainer / LinearExplainer)
-- **Deployment:** Render
+**Sanganna Jalade**, MSc Data Science, Fergusson College, Pune
